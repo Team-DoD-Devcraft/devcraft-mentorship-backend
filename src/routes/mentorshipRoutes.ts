@@ -32,7 +32,12 @@ router.get('/mentors', async (req: Request, res: Response) => {
           description: m.description,
           availabilitySlots: m.availabilitySlots ?? DEFAULT_SLOTS,
         }))
-      : mockMentors.map((m) => ({ ...m, availabilitySlots: DEFAULT_SLOTS }));
+      : mockMentors.map((m) => ({
+          ...m,
+          availabilitySlots: Array.isArray(m.availabilitySlots)
+            ? m.availabilitySlots
+            : DEFAULT_SLOTS,
+        }));
 
     if (!search) {
       return res.json({ mentors: allMentors });
@@ -49,6 +54,57 @@ router.get('/mentors', async (req: Request, res: Response) => {
   } catch (error) {
     return res.status(500).json({
       error: error instanceof Error ? error.message : 'Failed to load mentors.',
+    });
+  }
+});
+
+// GET /api/mentors/:mentorId
+router.get('/mentors/:mentorId', async (req: Request, res: Response) => {
+  try {
+    const { mentorId } = req.params;
+
+    if (isDbConnected()) {
+      const m = await MentorModel.findOne({ mentorId }).lean();
+      if (!m) {
+        return res.status(404).json({ error: 'Mentor not found.' });
+      }
+      return res.json({
+        mentor: {
+          id: m.mentorId,
+          name: m.name,
+          role: m.role,
+          skills: m.skills,
+          fee: m.fee,
+          durationMin: m.durationMin,
+          description: m.description,
+          availabilitySlots: Array.isArray(m.availabilitySlots)
+            ? m.availabilitySlots
+            : DEFAULT_SLOTS,
+        },
+      });
+    }
+
+    const m = mockMentors.find((item) => item.id === mentorId);
+    if (!m) {
+      return res.status(404).json({ error: 'Mentor not found.' });
+    }
+    return res.json({
+      mentor: {
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        skills: m.skills,
+        fee: m.fee,
+        durationMin: m.durationMin,
+        description: m.description,
+        availabilitySlots: Array.isArray(m.availabilitySlots)
+          ? m.availabilitySlots
+          : DEFAULT_SLOTS,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to load mentor.',
     });
   }
 });
@@ -71,7 +127,9 @@ router.get('/mentors/:mentorId/availability', async (req: Request, res: Response
       if (!mentor) {
         return res.status(404).json({ error: 'Mentor not found.' });
       }
-      slots = mentor.availabilitySlots?.length ? mentor.availabilitySlots : DEFAULT_SLOTS;
+      slots = Array.isArray(mentor.availabilitySlots)
+        ? mentor.availabilitySlots
+        : DEFAULT_SLOTS;
 
       const existing = await SessionModel.find({
         mentorId,
@@ -84,6 +142,9 @@ router.get('/mentors/:mentorId/availability', async (req: Request, res: Response
       if (!mentor) {
         return res.status(404).json({ error: 'Mentor not found.' });
       }
+      slots = Array.isArray(mentor.availabilitySlots)
+        ? mentor.availabilitySlots
+        : DEFAULT_SLOTS;
       bookedTimes = mockSessions
         .filter((s) => s.mentorId === mentorId && s.date === date && s.status !== 'Cancelled')
         .map((s) => s.time);
@@ -112,28 +173,45 @@ router.get('/sessions', async (req: Request, res: Response) => {
     if (isDbConnected()) {
       const query =
         status && status !== 'All' ? { status: status as SessionStatus } : {};
-      const docs = await SessionModel.find(query).sort({ createdAt: -1 }).lean();
-      const mapped = docs.map((s) => ({
-        id: s.sessionId,
-        mentorId: s.mentorId,
-        topic: s.topic,
-        date: s.date,
-        time: s.time,
-        duration: s.duration,
-        status: s.status,
-        fee: s.fee,
-        discountApplied: s.discountApplied,
-      }));
+      const [docs, mentorDocs] = await Promise.all([
+        SessionModel.find(query).sort({ createdAt: -1 }).lean(),
+        MentorModel.find({}, { mentorId: 1, name: 1, role: 1 }).lean(),
+      ]);
+      const mentorMap = new Map(mentorDocs.map((m) => [m.mentorId, m]));
+      const mapped = docs.map((s) => {
+        const mentor = mentorMap.get(s.mentorId);
+        return {
+          id: s.sessionId,
+          mentorId: s.mentorId,
+          mentorName: mentor?.name,
+          mentorRole: mentor?.role,
+          topic: s.topic,
+          date: s.date,
+          time: s.time,
+          duration: s.duration,
+          status: s.status,
+          fee: s.fee,
+          discountApplied: s.discountApplied,
+        };
+      });
       return res.json({ sessions: mapped });
     }
 
-    if (!status || status === 'All') {
-      return res.json({ sessions: mockSessions });
-    }
+    const filtered =
+      !status || status === 'All'
+        ? mockSessions
+        : mockSessions.filter((s) => s.status === status);
 
-    return res.json({
-      sessions: mockSessions.filter((s) => s.status === status),
+    const enriched = filtered.map((s) => {
+      const mentor = mockMentors.find((m) => m.id === s.mentorId);
+      return {
+        ...s,
+        mentorName: mentor?.name,
+        mentorRole: mentor?.role,
+      };
     });
+
+    return res.json({ sessions: enriched });
   } catch (error) {
     return res.status(500).json({
       error: error instanceof Error ? error.message : 'Failed to load sessions.',
@@ -141,16 +219,15 @@ router.get('/sessions', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/book-mentor
-router.post('/book-mentor', async (req: Request, res: Response) => {
+// GET or POST /api/book-mentor
+router.all('/book-mentor', async (req: Request, res: Response) => {
   try {
-    const { mentorId, date, time, topic, applyDiscount } = req.body as {
-      mentorId?: string;
-      date?: string;
-      time?: string;
-      topic?: string;
-      applyDiscount?: boolean;
-    };
+    const mentorId = (req.body?.mentorId ?? req.query.mentorId) as string | undefined;
+    const date = (req.body?.date ?? req.query.date) as string | undefined;
+    const time = (req.body?.time ?? req.query.time) as string | undefined;
+    const topic = (req.body?.topic ?? req.query.topic) as string | undefined;
+    const rawApplyDiscount = req.body?.applyDiscount ?? req.query.applyDiscount;
+    const applyDiscount = rawApplyDiscount === true || rawApplyDiscount === 'true';
 
     if (!mentorId || !date || !time || !topic?.trim()) {
       return res.status(400).json({
@@ -289,8 +366,8 @@ router.post('/book-mentor', async (req: Request, res: Response) => {
   }
 });
 
-// PATCH /api/sessions/:sessionId/cancel
-router.patch('/sessions/:sessionId/cancel', async (req: Request, res: Response) => {
+// GET or PATCH /api/sessions/:sessionId/cancel
+router.all('/sessions/:sessionId/cancel', async (req: Request, res: Response) => {
   try {
     const { sessionId } = req.params;
 

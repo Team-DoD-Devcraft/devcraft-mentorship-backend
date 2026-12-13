@@ -16,17 +16,19 @@ function md5Upper(value: string): string {
   return crypto.createHash('md5').update(value).digest('hex').toUpperCase();
 }
 
-// POST /api/payment/initiate
-router.post('/payment/initiate', (req: Request, res: Response) => {
-  const { type, packageId, sessionId, amount, itemTitle } = req.body as {
-    type?: 'coin_topup' | 'mentor_booking';
-    packageId?: string;
-    sessionId?: string;
-    amount?: number;
-    itemTitle?: string;
-  };
+// GET or POST /api/payment/initiate
+router.all('/payment/initiate', (req: Request, res: Response) => {
+  const type = (req.body?.type ?? req.query.type) as
+    | 'coin_topup'
+    | 'mentor_booking'
+    | undefined;
+  const packageId = (req.body?.packageId ?? req.query.packageId) as string | undefined;
+  const sessionId = (req.body?.sessionId ?? req.query.sessionId) as string | undefined;
+  const rawAmount = req.body?.amount ?? req.query.amount;
+  const amount = typeof rawAmount === 'number' ? rawAmount : Number(rawAmount);
+  const itemTitle = (req.body?.itemTitle ?? req.query.itemTitle) as string | undefined;
 
-  if (!type || typeof amount !== 'number' || amount <= 0) {
+  if (!type || Number.isNaN(amount) || amount <= 0) {
     return res.status(400).json({ error: 'Valid type and positive amount are required.' });
   }
 

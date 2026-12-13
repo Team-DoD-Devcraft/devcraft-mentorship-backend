@@ -1,11 +1,14 @@
 export type Mentor = {
   id: string;
   name: string;
+  email?: string;
+  password?: string;
   role: string;
   skills: string[];
   fee: number;
   durationMin: number;
   description: string;
+  availabilitySlots?: string[];
 };
 
 export type SessionStatus = 'Upcoming' | 'Completed' | 'Cancelled';
@@ -20,6 +23,7 @@ export type Session = {
   status: SessionStatus;
   fee: number;
   discountApplied: number;
+  meetingLink?: string;
 };
 
 export type CoinPackage = {
@@ -62,6 +66,8 @@ export const mentors: Mentor[] = [
   {
     id: 'mentor-1',
     name: 'Nethmi',
+    email: 'nethmi@devcraft.lk',
+    password: 'mentor123',
     role: 'Frontend Developer',
     skills: ['React', 'JavaScript', 'CSS'],
     fee: 2000,
@@ -72,6 +78,8 @@ export const mentors: Mentor[] = [
   {
     id: 'mentor-2',
     name: 'Kavindu',
+    email: 'kavindu@devcraft.lk',
+    password: 'mentor123',
     role: 'Backend Developer',
     skills: ['Node.js', 'Express', 'MongoDB'],
     fee: 2500,
@@ -82,6 +90,8 @@ export const mentors: Mentor[] = [
   {
     id: 'mentor-3',
     name: 'Amaya',
+    email: 'amaya@devcraft.lk',
+    password: 'mentor123',
     role: 'Full Stack Developer',
     skills: ['React', 'Node.js', 'MongoDB'],
     fee: 3000,

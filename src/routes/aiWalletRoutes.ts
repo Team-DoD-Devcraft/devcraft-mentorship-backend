@@ -5,7 +5,11 @@ import {
   UserRewardModel,
   calculateDiscountPctForRank,
 } from '../models/Reward.js';
-import { generateMentorReply } from '../services/aiService.js';
+import {
+  generateMentorReply,
+  type AIChatTurn,
+  type AIMentorMode,
+} from '../services/aiService.js';
 import {
   coinActivity as mockActivity,
   coinPackages,
@@ -63,6 +67,21 @@ function formatWalletResponse(wallet: {
   };
 }
 
+// GET /api/wallet/balance (lightweight balance-only endpoint for AI Mentor)
+router.get('/wallet/balance', async (_req: Request, res: Response) => {
+  try {
+    if (isDbConnected()) {
+      const wallet = await getOrResetWalletDoc();
+      return res.json({ wallet: formatWalletResponse(wallet) });
+    }
+    return res.json({ wallet: mockWallet });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to load wallet balance.',
+    });
+  }
+});
+
 // GET /api/wallet
 router.get('/wallet', async (_req: Request, res: Response) => {
   try {
@@ -99,10 +118,10 @@ router.get('/wallet', async (_req: Request, res: Response) => {
   }
 });
 
-// POST /api/wallet/topup
-router.post('/wallet/topup', async (req: Request, res: Response) => {
+// GET or POST /api/wallet/topup
+router.all('/wallet/topup', async (req: Request, res: Response) => {
   try {
-    const { packageId } = req.body as { packageId?: string };
+    const packageId = (req.body?.packageId ?? req.query.packageId) as string | undefined;
     const selected = coinPackages.find((pack) => pack.id === packageId);
 
     if (!selected) {
@@ -168,10 +187,24 @@ router.post('/wallet/topup', async (req: Request, res: Response) => {
   }
 });
 
-// POST /api/ai-query
-router.post('/ai-query', async (req: Request, res: Response) => {
+// GET or POST /api/ai-query
+router.all('/ai-query', async (req: Request, res: Response) => {
   try {
-    const { message } = req.body as { message?: string };
+    const rawHistory = req.body?.history ?? req.query.history;
+    let parsedHistory: AIChatTurn[] | undefined;
+    if (Array.isArray(rawHistory)) {
+      parsedHistory = rawHistory as AIChatTurn[];
+    } else if (typeof rawHistory === 'string' && rawHistory.trim()) {
+      try {
+        parsedHistory = JSON.parse(rawHistory) as AIChatTurn[];
+      } catch {
+        parsedHistory = undefined;
+      }
+    }
+    const message = (req.body?.message ?? req.query.message) as string | undefined;
+    const mode = (req.body?.mode ?? req.query.mode) as AIMentorMode | undefined;
+    const codeSnippet = (req.body?.codeSnippet ?? req.query.codeSnippet) as string | undefined;
+    const history = parsedHistory;
     const prompt = message?.trim();
 
     if (!prompt) {
@@ -191,7 +224,12 @@ router.post('/ai-query', async (req: Request, res: Response) => {
         });
       }
 
-      const aiResult = await generateMentorReply(prompt);
+      const aiResult = await generateMentorReply({
+        prompt,
+        mode,
+        codeSnippet,
+        history,
+      });
 
       if (wallet.dailyFree >= QUERY_COIN_COST) {
         wallet.dailyFree -= QUERY_COIN_COST;
@@ -217,6 +255,7 @@ router.post('/ai-query', async (req: Request, res: Response) => {
       return res.json({
         reply: aiResult.reply,
         provider: aiResult.provider,
+        tokensUsed: aiResult.tokensUsed,
         coinsDeducted: QUERY_COIN_COST,
         wallet: formatWalletResponse(wallet),
       });
@@ -229,7 +268,12 @@ router.post('/ai-query', async (req: Request, res: Response) => {
       });
     }
 
-    const aiResult = await generateMentorReply(prompt);
+    const aiResult = await generateMentorReply({
+      prompt,
+      mode,
+      codeSnippet,
+      history,
+    });
 
     if (mockWallet.dailyFree >= QUERY_COIN_COST) {
       mockWallet.dailyFree -= QUERY_COIN_COST;
@@ -254,6 +298,7 @@ router.post('/ai-query', async (req: Request, res: Response) => {
     return res.json({
       reply: aiResult.reply,
       provider: aiResult.provider,
+      tokensUsed: aiResult.tokensUsed,
       coinsDeducted: QUERY_COIN_COST,
       wallet: mockWallet,
     });
