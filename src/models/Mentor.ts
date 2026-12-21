@@ -3,6 +3,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 export interface IMentor extends Document {
   mentorId: string;
   name: string;
+  email?: string;
   role: string;
   skills: string[];
   fee: number;
@@ -15,6 +16,7 @@ const MentorSchema = new Schema<IMentor>(
   {
     mentorId: { type: String, required: true, unique: true },
     name: { type: String, required: true },
+    email: { type: String, index: true },
     role: { type: String, required: true },
     skills: [{ type: String }],
     fee: { type: Number, required: true },

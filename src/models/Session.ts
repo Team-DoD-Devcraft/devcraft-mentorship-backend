@@ -15,6 +15,7 @@ export interface ISession extends Document {
   discountApplied: number;
   paymentStatus: PaymentStatus;
   paymentRef?: string;
+  meetingLink?: string;
 }
 
 const SessionSchema = new Schema<ISession>(
@@ -38,6 +39,7 @@ const SessionSchema = new Schema<ISession>(
       default: 'Demo',
     },
     paymentRef: { type: String },
+    meetingLink: { type: String },
   },
   { timestamps: true },
 );

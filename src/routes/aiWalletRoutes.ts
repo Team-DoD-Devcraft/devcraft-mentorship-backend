@@ -6,6 +6,10 @@ import {
   calculateDiscountPctForRank,
 } from '../models/Reward.js';
 import {
+  AiChatSessionModel,
+  type IAiChatMessage,
+} from '../models/AiChatSession.js';
+import {
   generateMentorReply,
   type AIChatTurn,
   type AIMentorMode,
@@ -19,6 +23,81 @@ import {
 
 const router = Router();
 const QUERY_COIN_COST = 5;
+
+type MockChatSession = {
+  chatId: string;
+  title: string;
+  mode: AIMentorMode;
+  messages: IAiChatMessage[];
+  updatedAt: string;
+};
+
+const mockChatSessions: MockChatSession[] = [];
+
+async function persistChatTurn(params: {
+  chatId?: string;
+  mode: AIMentorMode;
+  userText: string;
+  aiReply: string;
+  provider: 'gemini' | 'fallback';
+  tokensUsed?: number;
+}) {
+  const nowIso = new Date().toISOString();
+  const chatId = params.chatId?.trim() || `chat-${Date.now()}`;
+  const title =
+    params.userText.length > 48
+      ? `${params.userText.slice(0, 48)}...`
+      : params.userText;
+
+  const userMsg: IAiChatMessage = {
+    id: `user-${Date.now()}`,
+    role: 'user',
+    text: params.userText,
+    createdAt: nowIso,
+  };
+  const aiMsg: IAiChatMessage = {
+    id: `ai-${Date.now() + 1}`,
+    role: 'ai',
+    text: params.aiReply,
+    provider: params.provider,
+    tokensUsed: params.tokensUsed,
+    createdAt: nowIso,
+  };
+
+  if (isDbConnected()) {
+    const existing = await AiChatSessionModel.findOne({ chatId });
+    if (existing) {
+      existing.messages.push(userMsg, aiMsg);
+      existing.mode = params.mode;
+      await existing.save();
+      return { chatId: existing.chatId, title: existing.title };
+    }
+    const created = await AiChatSessionModel.create({
+      chatId,
+      userId: 'default-user',
+      title,
+      mode: params.mode,
+      messages: [userMsg, aiMsg],
+    });
+    return { chatId: created.chatId, title: created.title };
+  }
+
+  const existingMock = mockChatSessions.find((c) => c.chatId === chatId);
+  if (existingMock) {
+    existingMock.messages.push(userMsg, aiMsg);
+    existingMock.mode = params.mode;
+    existingMock.updatedAt = nowIso;
+    return { chatId: existingMock.chatId, title: existingMock.title };
+  }
+  mockChatSessions.unshift({
+    chatId,
+    title,
+    mode: params.mode,
+    messages: [userMsg, aiMsg],
+    updatedAt: nowIso,
+  });
+  return { chatId, title };
+}
 const DAILY_FREE_COINS = 15;
 
 async function getOrResetWalletDoc() {
@@ -202,7 +281,8 @@ router.all('/ai-query', async (req: Request, res: Response) => {
       }
     }
     const message = (req.body?.message ?? req.query.message) as string | undefined;
-    const mode = (req.body?.mode ?? req.query.mode) as AIMentorMode | undefined;
+    const mode = ((req.body?.mode ?? req.query.mode) as AIMentorMode | undefined) || 'explain';
+    const chatId = (req.body?.chatId ?? req.query.chatId) as string | undefined;
     const codeSnippet = (req.body?.codeSnippet ?? req.query.codeSnippet) as string | undefined;
     const history = parsedHistory;
     const prompt = message?.trim();
@@ -252,7 +332,18 @@ router.all('/ai-query', async (req: Request, res: Response) => {
         description: prompt.slice(0, 60),
       });
 
+      const savedChat = await persistChatTurn({
+        chatId,
+        mode,
+        userText: prompt,
+        aiReply: aiResult.reply,
+        provider: aiResult.provider,
+        tokensUsed: aiResult.tokensUsed,
+      });
+
       return res.json({
+        chatId: savedChat.chatId,
+        chatTitle: savedChat.title,
         reply: aiResult.reply,
         provider: aiResult.provider,
         tokensUsed: aiResult.tokensUsed,
@@ -295,7 +386,18 @@ router.all('/ai-query', async (req: Request, res: Response) => {
       description: prompt.slice(0, 60),
     });
 
+    const savedChat = await persistChatTurn({
+      chatId,
+      mode,
+      userText: prompt,
+      aiReply: aiResult.reply,
+      provider: aiResult.provider,
+      tokensUsed: aiResult.tokensUsed,
+    });
+
     return res.json({
+      chatId: savedChat.chatId,
+      chatTitle: savedChat.title,
       reply: aiResult.reply,
       provider: aiResult.provider,
       tokensUsed: aiResult.tokensUsed,
@@ -305,6 +407,94 @@ router.all('/ai-query', async (req: Request, res: Response) => {
   } catch (error) {
     return res.status(500).json({
       error: error instanceof Error ? error.message : 'Failed to process AI query.',
+    });
+  }
+});
+
+// GET /api/ai-chats
+router.get('/ai-chats', async (_req: Request, res: Response) => {
+  try {
+    if (isDbConnected()) {
+      const docs = await AiChatSessionModel.find({ userId: 'default-user' })
+        .sort({ updatedAt: -1 })
+        .limit(40)
+        .lean();
+      return res.json({
+        chats: docs.map((d) => ({
+          chatId: d.chatId,
+          title: d.title,
+          mode: d.mode,
+          messageCount: Array.isArray(d.messages) ? d.messages.length : 0,
+          updatedAt: d.updatedAt ? new Date(d.updatedAt).toISOString() : new Date().toISOString(),
+        })),
+      });
+    }
+
+    const sorted = [...mockChatSessions].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
+    return res.json({
+      chats: sorted.map((c) => ({
+        chatId: c.chatId,
+        title: c.title,
+        mode: c.mode,
+        messageCount: c.messages.length,
+        updatedAt: c.updatedAt,
+      })),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to load chat history.',
+    });
+  }
+});
+
+// GET /api/ai-chats/:chatId
+router.get('/ai-chats/:chatId', async (req: Request, res: Response) => {
+  try {
+    const { chatId } = req.params;
+    if (isDbConnected()) {
+      const doc = await AiChatSessionModel.findOne({ chatId }).lean();
+      if (!doc) {
+        return res.status(404).json({ error: 'Chat session not found.' });
+      }
+      return res.json({
+        chat: {
+          chatId: doc.chatId,
+          title: doc.title,
+          mode: doc.mode,
+          messages: doc.messages,
+          updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : new Date().toISOString(),
+        },
+      });
+    }
+
+    const found = mockChatSessions.find((c) => c.chatId === chatId);
+    if (!found) {
+      return res.status(404).json({ error: 'Chat session not found.' });
+    }
+    return res.json({ chat: found });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to load chat session.',
+    });
+  }
+});
+
+// GET /api/ai-chats/:chatId/delete
+router.all('/ai-chats/:chatId/delete', async (req: Request, res: Response) => {
+  try {
+    const { chatId } = req.params;
+    if (isDbConnected()) {
+      await AiChatSessionModel.deleteOne({ chatId });
+      return res.json({ message: 'Chat deleted.' });
+    }
+    const idx = mockChatSessions.findIndex((c) => c.chatId === chatId);
+    if (idx !== -1) mockChatSessions.splice(idx, 1);
+    return res.json({ message: 'Chat deleted.' });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to delete chat.',
     });
   }
 });

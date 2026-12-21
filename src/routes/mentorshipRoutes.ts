@@ -58,6 +58,105 @@ router.get('/mentors', async (req: Request, res: Response) => {
   }
 });
 
+// GET or POST /api/mentors/profile — find or create the logged-in mentor's own profile
+router.all('/mentors/profile', async (req: Request, res: Response) => {
+  try {
+    const email = String(req.body?.email ?? req.query.email ?? '').trim().toLowerCase();
+    const name = String(req.body?.name ?? req.query.name ?? '').trim();
+    const role = String(req.body?.role ?? req.query.role ?? '').trim() || 'Software Mentor';
+    const rawSkills = req.body?.skills ?? req.query.skills;
+    const skills: string[] = Array.isArray(rawSkills)
+      ? rawSkills.map((s) => String(s).trim()).filter(Boolean)
+      : typeof rawSkills === 'string' && rawSkills.trim()
+        ? rawSkills.split(',').map((s) => s.trim()).filter(Boolean)
+        : ['JavaScript', 'React', 'Node.js'];
+
+    if (!email && !name) {
+      return res.status(400).json({ error: 'Mentor email or name is required.' });
+    }
+
+    if (isDbConnected()) {
+      let m = email
+        ? await MentorModel.findOne({ email }).lean()
+        : null;
+      if (!m && name) {
+        const firstWord = name.split(/\s+/)[0];
+        m = await MentorModel.findOne({
+          name: { $regex: new RegExp(`^${firstWord}$`, 'i') },
+        }).lean();
+      }
+      if (!m) {
+        const mentorId = `mentor-${Date.now()}`;
+        const created = await MentorModel.create({
+          mentorId,
+          name: name || email.split('@')[0],
+          email: email || undefined,
+          role,
+          skills,
+          fee: 2500,
+          durationMin: 45,
+          description: `1:1 mentorship sessions with ${name || email.split('@')[0]}.`,
+          availabilitySlots: [...DEFAULT_SLOTS],
+        });
+        m = created.toObject();
+      }
+      return res.json({
+        mentor: {
+          id: m.mentorId,
+          name: m.name,
+          role: m.role,
+          skills: m.skills,
+          fee: m.fee,
+          durationMin: m.durationMin,
+          description: m.description,
+          availabilitySlots: Array.isArray(m.availabilitySlots)
+            ? m.availabilitySlots
+            : DEFAULT_SLOTS,
+        },
+      });
+    }
+
+    let m = mockMentors.find(
+      (item) =>
+        (email && item.email?.toLowerCase() === email) ||
+        (name && item.name.toLowerCase() === name.split(/\s+/)[0].toLowerCase()),
+    );
+    if (!m) {
+      m = {
+        id: `mentor-${Date.now()}`,
+        name: name || email.split('@')[0],
+        email: email || undefined,
+        role,
+        skills,
+        fee: 2500,
+        durationMin: 45,
+        description: `1:1 mentorship sessions with ${name || email.split('@')[0]}.`,
+        availabilitySlots: [...DEFAULT_SLOTS],
+      };
+      mockMentors.push(m);
+    }
+
+    return res.json({
+      mentor: {
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        skills: m.skills,
+        fee: m.fee,
+        durationMin: m.durationMin,
+        description: m.description,
+        availabilitySlots: Array.isArray(m.availabilitySlots)
+          ? m.availabilitySlots
+          : DEFAULT_SLOTS,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to load mentor profile.',
+    });
+  }
+});
+
 // GET /api/mentors/:mentorId
 router.get('/mentors/:mentorId', async (req: Request, res: Response) => {
   try {
@@ -403,6 +502,148 @@ router.all('/sessions/:sessionId/cancel', async (req: Request, res: Response) =>
   } catch (error) {
     return res.status(500).json({
       error: error instanceof Error ? error.message : 'Failed to cancel session.',
+    });
+  }
+});
+
+// GET or PATCH /api/sessions/:sessionId/complete
+router.all('/sessions/:sessionId/complete', async (req: Request, res: Response) => {
+  try {
+    const { sessionId } = req.params;
+
+    if (isDbConnected()) {
+      const session = await SessionModel.findOne({ sessionId });
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found.' });
+      }
+      session.status = 'Completed';
+      await session.save();
+      return res.json({
+        message: 'Session marked as completed.',
+        session: {
+          id: session.sessionId,
+          mentorId: session.mentorId,
+          topic: session.topic,
+          date: session.date,
+          time: session.time,
+          duration: session.duration,
+          status: session.status,
+          fee: session.fee,
+          discountApplied: session.discountApplied,
+          meetingLink: session.meetingLink,
+        },
+      });
+    }
+
+    const session = mockSessions.find((s) => s.id === sessionId);
+    if (!session) {
+      return res.status(404).json({ error: 'Session not found.' });
+    }
+    session.status = 'Completed';
+    return res.json({ message: 'Session marked as completed.', session });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to complete session.',
+    });
+  }
+});
+
+// GET or PATCH /api/sessions/:sessionId/meeting-link
+router.all('/sessions/:sessionId/meeting-link', async (req: Request, res: Response) => {
+  try {
+    const { sessionId } = req.params;
+    const meetingLink = String(req.body?.meetingLink ?? req.query.meetingLink ?? '').trim();
+
+    if (!meetingLink) {
+      return res.status(400).json({ error: 'meetingLink is required.' });
+    }
+
+    if (isDbConnected()) {
+      const session = await SessionModel.findOne({ sessionId });
+      if (!session) {
+        return res.status(404).json({ error: 'Session not found.' });
+      }
+      session.meetingLink = meetingLink;
+      await session.save();
+      return res.json({
+        message: 'Meeting link updated.',
+        session: {
+          id: session.sessionId,
+          mentorId: session.mentorId,
+          topic: session.topic,
+          date: session.date,
+          time: session.time,
+          duration: session.duration,
+          status: session.status,
+          fee: session.fee,
+          discountApplied: session.discountApplied,
+          meetingLink: session.meetingLink,
+        },
+      });
+    }
+
+    const session = mockSessions.find((s) => s.id === sessionId);
+    if (!session) {
+      return res.status(404).json({ error: 'Session not found.' });
+    }
+    session.meetingLink = meetingLink;
+    return res.json({ message: 'Meeting link updated.', session });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to update meeting link.',
+    });
+  }
+});
+
+// GET or PATCH /api/mentors/:mentorId/slots
+router.all('/mentors/:mentorId/slots', async (req: Request, res: Response) => {
+  try {
+    const { mentorId } = req.params;
+    const rawSlots = req.body?.slots ?? req.query.slots;
+    const slots: string[] = Array.isArray(rawSlots)
+      ? rawSlots.map((s) => String(s).trim()).filter(Boolean)
+      : typeof rawSlots === 'string'
+        ? rawSlots.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+
+    if (slots.length === 0) {
+      return res.status(400).json({ error: 'At least one availability slot is required.' });
+    }
+
+    if (isDbConnected()) {
+      const mentor = await MentorModel.findOneAndUpdate(
+        { mentorId },
+        { $set: { availabilitySlots: slots } },
+        { new: true },
+      ).lean();
+
+      if (!mentor) {
+        return res.status(404).json({ error: 'Mentor not found.' });
+      }
+      return res.json({
+        message: 'Availability slots updated.',
+        mentor: {
+          id: mentor.mentorId,
+          name: mentor.name,
+          role: mentor.role,
+          skills: mentor.skills,
+          fee: mentor.fee,
+          durationMin: mentor.durationMin,
+          description: mentor.description,
+          availabilitySlots: mentor.availabilitySlots,
+        },
+      });
+    }
+
+    const mentor = mockMentors.find((m) => m.id === mentorId);
+    if (!mentor) {
+      return res.status(404).json({ error: 'Mentor not found.' });
+    }
+    mentor.availabilitySlots = slots;
+    return res.json({ message: 'Availability slots updated.', mentor });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to update availability slots.',
     });
   }
 });
