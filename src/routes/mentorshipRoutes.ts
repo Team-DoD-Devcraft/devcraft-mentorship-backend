@@ -648,4 +648,83 @@ router.all('/mentors/:mentorId/slots', async (req: Request, res: Response) => {
   }
 });
 
+// GET or PATCH /api/mentors/:mentorId/update — update mentor pricing, duration, role, bio
+router.all('/mentors/:mentorId/update', async (req: Request, res: Response) => {
+  try {
+    const { mentorId } = req.params;
+    const rawFee = req.body?.fee ?? req.query.fee;
+    const rawDuration = req.body?.durationMin ?? req.query.durationMin;
+    const role = (req.body?.role ?? req.query.role) as string | undefined;
+    const description = (req.body?.description ?? req.query.description) as string | undefined;
+    const rawSkills = req.body?.skills ?? req.query.skills;
+
+    const updates: Record<string, unknown> = {};
+    if (rawFee !== undefined && String(rawFee).trim() !== '') {
+      const fee = Number(rawFee);
+      if (Number.isNaN(fee) || fee < 0) {
+        return res.status(400).json({ error: 'Fee must be a non-negative number.' });
+      }
+      updates.fee = fee;
+    }
+    if (rawDuration !== undefined && String(rawDuration).trim() !== '') {
+      const durationMin = Number(rawDuration);
+      if (Number.isNaN(durationMin) || durationMin <= 0) {
+        return res.status(400).json({ error: 'Duration must be a positive number.' });
+      }
+      updates.durationMin = durationMin;
+    }
+    if (role !== undefined && role.trim()) {
+      updates.role = role.trim();
+    }
+    if (description !== undefined && description.trim()) {
+      updates.description = description.trim();
+    }
+    if (rawSkills !== undefined) {
+      const skills = Array.isArray(rawSkills)
+        ? rawSkills.map((s) => String(s).trim()).filter(Boolean)
+        : String(rawSkills)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+      updates.skills = skills;
+    }
+
+    if (isDbConnected()) {
+      const mentor = await MentorModel.findOneAndUpdate(
+        { mentorId },
+        { $set: updates },
+        { new: true },
+      ).lean();
+
+      if (!mentor) {
+        return res.status(404).json({ error: 'Mentor not found.' });
+      }
+      return res.json({
+        message: 'Mentor profile and pricing updated.',
+        mentor: {
+          id: mentor.mentorId,
+          name: mentor.name,
+          role: mentor.role,
+          skills: mentor.skills,
+          fee: mentor.fee,
+          durationMin: mentor.durationMin,
+          description: mentor.description,
+          availabilitySlots: mentor.availabilitySlots,
+        },
+      });
+    }
+
+    const mentor = mockMentors.find((m) => m.id === mentorId);
+    if (!mentor) {
+      return res.status(404).json({ error: 'Mentor not found.' });
+    }
+    Object.assign(mentor, updates);
+    return res.json({ message: 'Mentor profile and pricing updated.', mentor });
+  } catch (error) {
+    return res.status(500).json({
+      error: error instanceof Error ? error.message : 'Failed to update mentor profile.',
+    });
+  }
+});
+
 export default router;
