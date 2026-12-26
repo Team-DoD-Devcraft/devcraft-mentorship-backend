@@ -390,11 +390,22 @@ router.all('/book-mentor', async (req: Request, res: Response) => {
         });
       }
 
-      let discountPct = 0;
-      const userReward = await UserRewardModel.findOne({ userId: 'default-user' });
-      const activeReward = userReward?.availableRewards?.[0];
+      const rewardUserId = String(
+        req.body?.userId ?? req.query.userId ?? studentEmail ?? 'default-user',
+      )
+        .trim()
+        .toLowerCase();
 
-      if (applyDiscount && activeReward) {
+      let discountPct = 0;
+      const userReward =
+        (await UserRewardModel.findOne({ userId: rewardUserId })) ??
+        (await UserRewardModel.findOne({ userId: 'default-user' }));
+      const activeReward = userReward?.availableRewards?.[0];
+      const remainingUses = activeReward
+        ? (activeReward.remainingUses ?? activeReward.maxUses ?? 3)
+        : 0;
+
+      if (applyDiscount && activeReward && remainingUses > 0) {
         discountPct = activeReward.discountPct || calculateDiscountPctForRank(userReward.rank);
       }
 
@@ -425,8 +436,8 @@ router.all('/book-mentor', async (req: Request, res: Response) => {
         paymentStatus: 'Demo',
       });
 
-      if (applyDiscount && activeReward && userReward) {
-        userReward.availableRewards.shift();
+      if (applyDiscount && activeReward && userReward && remainingUses > 0) {
+        const nextRemaining = remainingUses - 1;
         userReward.usedRewards.unshift({
           id: `used-${Date.now()}`,
           title: activeReward.title,
@@ -435,6 +446,12 @@ router.all('/book-mentor', async (req: Request, res: Response) => {
           topic: topic.trim(),
           saved: discountApplied,
         });
+        if (nextRemaining <= 0) {
+          userReward.availableRewards.shift();
+        } else {
+          activeReward.maxUses = activeReward.maxUses ?? 3;
+          activeReward.remainingUses = nextRemaining;
+        }
         await userReward.save();
       }
 

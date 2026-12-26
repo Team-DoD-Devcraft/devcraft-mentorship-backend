@@ -500,24 +500,95 @@ router.all('/ai-chats/:chatId/delete', async (req: Request, res: Response) => {
 });
 
 // GET /api/rewards
-router.get('/rewards', async (_req: Request, res: Response) => {
+router.get('/rewards', async (req: Request, res: Response) => {
   try {
+    const userId = String(req.query.userId || 'default-user')
+      .trim()
+      .toLowerCase();
+    const rawXp = req.query.xp !== undefined ? Number(req.query.xp) : undefined;
+    const rawRank = req.query.rank !== undefined ? Number(req.query.rank) : undefined;
+    const hasLiveXp = rawXp !== undefined && Number.isFinite(rawXp) && rawXp >= 0;
+    const hasLiveRank =
+      rawRank !== undefined && Number.isFinite(rawRank) && rawRank >= 0;
+
     if (isDbConnected()) {
-      const rewardDoc = await UserRewardModel.findOne({ userId: 'default-user' }).lean();
-      if (rewardDoc) {
-        return res.json({
-          xp: rewardDoc.xp,
-          rank: rewardDoc.rank,
-          tierDiscountPct: calculateDiscountPctForRank(rewardDoc.rank),
-          availableRewards: rewardDoc.availableRewards,
-          usedRewards: rewardDoc.usedRewards,
+      let rewardDoc = await UserRewardModel.findOne({ userId });
+      if (!rewardDoc) {
+        rewardDoc = await UserRewardModel.create({
+          userId,
+          xp: hasLiveXp ? rawXp! : 0,
+          rank: hasLiveRank ? rawRank! : 0,
+          availableRewards: [],
+          usedRewards: [],
         });
+      } else {
+        let changed = false;
+        if (hasLiveXp && rewardDoc.xp !== rawXp) {
+          rewardDoc.xp = rawXp!;
+          changed = true;
+        }
+        if (hasLiveRank && rewardDoc.rank !== rawRank) {
+          rewardDoc.rank = rawRank!;
+          changed = true;
+        }
+        if (changed) {
+          await rewardDoc.save();
+        }
       }
+
+      const tierDiscountPct = calculateDiscountPctForRank(rewardDoc.rank);
+
+      // Grant one 3-session discount reward automatically when eligible and no reward has been granted yet
+      if (
+        tierDiscountPct > 0 &&
+        rewardDoc.availableRewards.length === 0 &&
+        rewardDoc.usedRewards.length === 0
+      ) {
+        rewardDoc.availableRewards.push({
+          id: `reward-rank-${Date.now()}`,
+          title: `${tierDiscountPct}% Off 1:1 Mentor Session`,
+          meta: [
+            `Leaderboard Rank #${rewardDoc.rank}`,
+            'Valid for 3 booked sessions',
+          ],
+          description:
+            'Earned from your live leaderboard ranking. One discount reward can be used on up to 3 mentor session bookings.',
+          originalPrice: 2500,
+          discountPct: tierDiscountPct,
+          maxUses: 3,
+          remainingUses: 3,
+        });
+        await rewardDoc.save();
+      }
+
+      const normalizedAvailable = rewardDoc.availableRewards.map((item) => ({
+        id: item.id,
+        title: item.title,
+        meta: item.meta,
+        description: item.description,
+        originalPrice: item.originalPrice,
+        discountPct: item.discountPct,
+        maxUses: item.maxUses ?? 3,
+        remainingUses: item.remainingUses ?? item.maxUses ?? 3,
+      }));
+
+      return res.json({
+        xp: rewardDoc.xp,
+        rank: rewardDoc.rank,
+        tierDiscountPct,
+        availableRewards: normalizedAvailable,
+        usedRewards: rewardDoc.usedRewards,
+      });
     }
 
+    const fallbackXp = hasLiveXp ? rawXp! : 0;
+    const fallbackRank = hasLiveRank ? rawRank! : 0;
     return res.json({
-      ...mockRewards,
-      tierDiscountPct: calculateDiscountPctForRank(mockRewards.rank),
+      xp: fallbackXp,
+      rank: fallbackRank,
+      tierDiscountPct: calculateDiscountPctForRank(fallbackRank),
+      availableRewards: [],
+      usedRewards: [],
     });
   } catch (error) {
     return res.status(500).json({

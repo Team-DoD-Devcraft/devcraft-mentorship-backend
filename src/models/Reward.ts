@@ -7,6 +7,8 @@ export interface IRewardItem {
   description: string;
   originalPrice: number;
   discountPct: number;
+  maxUses?: number;
+  remainingUses?: number;
 }
 
 export interface IUsedRewardItem {
@@ -34,6 +36,8 @@ const RewardItemSchema = new Schema<IRewardItem>(
     description: { type: String, required: true },
     originalPrice: { type: Number, required: true },
     discountPct: { type: Number, required: true },
+    maxUses: { type: Number, default: 3 },
+    remainingUses: { type: Number, default: 3 },
   },
   { _id: false },
 );
@@ -53,8 +57,8 @@ const UsedRewardItemSchema = new Schema<IUsedRewardItem>(
 const UserRewardSchema = new Schema<IUserReward>(
   {
     userId: { type: String, required: true, unique: true, default: 'default-user' },
-    xp: { type: Number, default: 2450 },
-    rank: { type: Number, default: 12 },
+    xp: { type: Number, default: 0 },
+    rank: { type: Number, default: 0 },
     availableRewards: { type: [RewardItemSchema], default: [] },
     usedRewards: { type: [UsedRewardItemSchema], default: [] },
   },
@@ -71,6 +75,7 @@ export const UserRewardModel = mongoose.model<IUserReward>(
  * Calculates discount tier from leaderboard rank.
  */
 export function calculateDiscountPctForRank(rank: number): number {
+  if (rank <= 0) return 0;
   if (rank <= 3) return 30;
   if (rank <= 10) return 25;
   if (rank <= 20) return 20;
