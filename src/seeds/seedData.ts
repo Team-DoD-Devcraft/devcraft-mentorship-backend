@@ -1,4 +1,4 @@
-import { isDbConnected } from './db.js';
+import { isDbConnected } from '../config/db.js';
 
 export async function seedDatabase(): Promise<void> {
   if (!isDbConnected()) return;
