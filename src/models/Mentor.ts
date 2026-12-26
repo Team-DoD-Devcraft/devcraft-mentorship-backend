@@ -1,5 +1,14 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export interface IMentorService {
+  id: string;
+  name: string;
+  description: string;
+  durationMin: number;
+  priceLkr: number;
+  isPrimary?: boolean;
+}
+
 export interface IMentor extends Document {
   mentorId: string;
   name: string;
@@ -10,6 +19,7 @@ export interface IMentor extends Document {
   durationMin: number;
   description: string;
   availabilitySlots: string[];
+  services?: IMentorService[];
 }
 
 const MentorSchema = new Schema<IMentor>(
@@ -25,6 +35,19 @@ const MentorSchema = new Schema<IMentor>(
     availabilitySlots: {
       type: [String],
       default: ['09:00', '11:00', '14:00', '16:00', '19:00'],
+    },
+    services: {
+      type: [
+        {
+          id: { type: String, required: true },
+          name: { type: String, required: true },
+          description: { type: String, default: '' },
+          durationMin: { type: Number, required: true },
+          priceLkr: { type: Number, required: true },
+          isPrimary: { type: Boolean, default: false },
+        },
+      ],
+      default: undefined,
     },
   },
   { timestamps: true },

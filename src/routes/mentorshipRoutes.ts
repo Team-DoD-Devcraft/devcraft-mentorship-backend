@@ -16,6 +16,33 @@ import {
 const router = Router();
 const DEFAULT_SLOTS = ['09:00', '11:00', '14:00', '16:00', '19:00'];
 
+function resolveServices(m: {
+  fee: number;
+  durationMin: number;
+  services?: Array<{
+    id: string;
+    name: string;
+    description?: string;
+    durationMin: number;
+    priceLkr: number;
+    isPrimary?: boolean;
+  }>;
+}) {
+  if (Array.isArray(m.services) && m.services.length > 0) {
+    return m.services;
+  }
+  return [
+    {
+      id: 'primary-1on1',
+      name: '1:1 Mentoring',
+      description: 'Personal guidance and problem solving',
+      durationMin: m.durationMin || 60,
+      priceLkr: m.fee ?? 2500,
+      isPrimary: true,
+    },
+  ];
+}
+
 // GET /api/mentors?search=...
 router.get('/mentors', async (req: Request, res: Response) => {
   try {
@@ -31,6 +58,7 @@ router.get('/mentors', async (req: Request, res: Response) => {
           durationMin: m.durationMin,
           description: m.description,
           availabilitySlots: m.availabilitySlots ?? DEFAULT_SLOTS,
+          services: resolveServices(m),
         }))
       : mockMentors.map((m) => ({
           ...m,
@@ -112,6 +140,7 @@ router.all('/mentors/profile', async (req: Request, res: Response) => {
           availabilitySlots: Array.isArray(m.availabilitySlots)
             ? m.availabilitySlots
             : DEFAULT_SLOTS,
+          services: resolveServices(m),
         },
       });
     }
@@ -179,6 +208,7 @@ router.get('/mentors/:mentorId', async (req: Request, res: Response) => {
           availabilitySlots: Array.isArray(m.availabilitySlots)
             ? m.availabilitySlots
             : DEFAULT_SLOTS,
+          services: resolveServices(m),
         },
       });
     }
@@ -284,6 +314,10 @@ router.get('/sessions', async (req: Request, res: Response) => {
           mentorId: s.mentorId,
           mentorName: mentor?.name,
           mentorRole: mentor?.role,
+          studentName: s.studentName,
+          studentEmail: s.studentEmail,
+          meetingLink: s.meetingLink,
+          exactStartTime: s.exactStartTime,
           topic: s.topic,
           date: s.date,
           time: s.time,
@@ -325,6 +359,9 @@ router.all('/book-mentor', async (req: Request, res: Response) => {
     const date = (req.body?.date ?? req.query.date) as string | undefined;
     const time = (req.body?.time ?? req.query.time) as string | undefined;
     const topic = (req.body?.topic ?? req.query.topic) as string | undefined;
+    const serviceId = (req.body?.serviceId ?? req.query.serviceId) as string | undefined;
+    const studentName = (req.body?.studentName ?? req.query.studentName) as string | undefined;
+    const studentEmail = (req.body?.studentEmail ?? req.query.studentEmail) as string | undefined;
     const rawApplyDiscount = req.body?.applyDiscount ?? req.query.applyDiscount;
     const applyDiscount = rawApplyDiscount === true || rawApplyDiscount === 'true';
 
@@ -361,18 +398,29 @@ router.all('/book-mentor', async (req: Request, res: Response) => {
         discountPct = activeReward.discountPct || calculateDiscountPctForRank(userReward.rank);
       }
 
-      const discountApplied = Math.round((mentor.fee * discountPct) / 100);
+      const mentorServices = resolveServices(mentor);
+      const selectedService = serviceId
+        ? mentorServices.find((s) => s.id === serviceId) ?? mentorServices[0]
+        : mentorServices[0];
+      const baseFee = selectedService ? selectedService.priceLkr : mentor.fee;
+      const baseDuration = selectedService ? selectedService.durationMin : mentor.durationMin;
+
+      const discountApplied = Math.round((baseFee * discountPct) / 100);
       const sessionId = `session-${Date.now()}`;
 
       const created = await SessionModel.create({
         sessionId,
         mentorId: mentor.mentorId,
-        topic: topic.trim(),
+        studentName: studentName?.trim() || 'DevCraft Student',
+        studentEmail: studentEmail?.trim() || 'student@devcraft.io',
+        topic: selectedService && serviceId
+          ? `${selectedService.name}: ${topic.trim()}`
+          : topic.trim(),
         date,
         time,
-        duration: mentor.durationMin,
+        duration: baseDuration,
         status: 'Upcoming',
-        fee: mentor.fee - discountApplied,
+        fee: baseFee - discountApplied,
         discountApplied,
         paymentStatus: 'Demo',
       });
@@ -553,6 +601,9 @@ router.all('/sessions/:sessionId/meeting-link', async (req: Request, res: Respon
   try {
     const { sessionId } = req.params;
     const meetingLink = String(req.body?.meetingLink ?? req.query.meetingLink ?? '').trim();
+    const exactStartTime = String(
+      req.body?.exactStartTime ?? req.query.exactStartTime ?? '',
+    ).trim();
 
     if (!meetingLink) {
       return res.status(400).json({ error: 'meetingLink is required.' });
@@ -564,6 +615,9 @@ router.all('/sessions/:sessionId/meeting-link', async (req: Request, res: Respon
         return res.status(404).json({ error: 'Session not found.' });
       }
       session.meetingLink = meetingLink;
+      if (exactStartTime) {
+        session.exactStartTime = exactStartTime;
+      }
       await session.save();
       return res.json({
         message: 'Meeting link updated.',
@@ -578,6 +632,7 @@ router.all('/sessions/:sessionId/meeting-link', async (req: Request, res: Respon
           fee: session.fee,
           discountApplied: session.discountApplied,
           meetingLink: session.meetingLink,
+          exactStartTime: session.exactStartTime,
         },
       });
     }
@@ -587,6 +642,10 @@ router.all('/sessions/:sessionId/meeting-link', async (req: Request, res: Respon
       return res.status(404).json({ error: 'Session not found.' });
     }
     session.meetingLink = meetingLink;
+    if (exactStartTime) {
+      (session as typeof session & { exactStartTime?: string }).exactStartTime =
+        exactStartTime;
+    }
     return res.json({ message: 'Meeting link updated.', session });
   } catch (error) {
     return res.status(500).json({
@@ -631,6 +690,7 @@ router.all('/mentors/:mentorId/slots', async (req: Request, res: Response) => {
           durationMin: mentor.durationMin,
           description: mentor.description,
           availabilitySlots: mentor.availabilitySlots,
+          services: resolveServices(mentor),
         },
       });
     }
@@ -657,6 +717,7 @@ router.all('/mentors/:mentorId/update', async (req: Request, res: Response) => {
     const role = (req.body?.role ?? req.query.role) as string | undefined;
     const description = (req.body?.description ?? req.query.description) as string | undefined;
     const rawSkills = req.body?.skills ?? req.query.skills;
+    const rawServices = req.body?.services ?? req.query.services;
 
     const updates: Record<string, unknown> = {};
     if (rawFee !== undefined && String(rawFee).trim() !== '') {
@@ -688,6 +749,33 @@ router.all('/mentors/:mentorId/update', async (req: Request, res: Response) => {
             .filter(Boolean);
       updates.skills = skills;
     }
+    if (rawServices !== undefined) {
+      try {
+        const parsed =
+          typeof rawServices === 'string' ? JSON.parse(rawServices) : rawServices;
+        if (Array.isArray(parsed)) {
+          const sanitized = parsed
+            .filter((item) => item && String(item.name || '').trim())
+            .map((item, idx) => ({
+              id: String(item.id || `svc-${idx + 1}`),
+              name: String(item.name).trim(),
+              description: String(item.description || '').trim(),
+              durationMin: Math.max(15, Number(item.durationMin) || 60),
+              priceLkr: Math.max(0, Number(item.priceLkr) || 0),
+              isPrimary: Boolean(item.isPrimary || idx === 0),
+            }));
+          updates.services = sanitized;
+          if (sanitized[0]) {
+            if (updates.fee === undefined) updates.fee = sanitized[0].priceLkr;
+            if (updates.durationMin === undefined) {
+              updates.durationMin = sanitized[0].durationMin;
+            }
+          }
+        }
+      } catch {
+        return res.status(400).json({ error: 'Invalid services JSON payload.' });
+      }
+    }
 
     if (isDbConnected()) {
       const mentor = await MentorModel.findOneAndUpdate(
@@ -710,6 +798,7 @@ router.all('/mentors/:mentorId/update', async (req: Request, res: Response) => {
           durationMin: mentor.durationMin,
           description: mentor.description,
           availabilitySlots: mentor.availabilitySlots,
+          services: resolveServices(mentor),
         },
       });
     }
