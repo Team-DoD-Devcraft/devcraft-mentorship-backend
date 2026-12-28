@@ -16,6 +16,60 @@ import {
 const router = Router();
 const DEFAULT_SLOTS = ['09:00', '11:00', '14:00', '16:00', '19:00'];
 
+function parseTimeMinutes(raw: string): number | null {
+  const trimmed = raw.trim();
+  const amPm = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (amPm) {
+    let hour = Number(amPm[1]);
+    const minute = Number(amPm[2]);
+    const period = amPm[3].toUpperCase();
+    if (period === 'PM' && hour !== 12) hour += 12;
+    if (period === 'AM' && hour === 12) hour = 0;
+    return hour * 60 + minute;
+  }
+  const h24 = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (h24) {
+    return Number(h24[1]) * 60 + Number(h24[2]);
+  }
+  return null;
+}
+
+function isSessionPast(dateStr: string, timeStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+
+  const now = new Date();
+  const colomboDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+
+  if (dateStr < colomboDate) return true;
+  if (dateStr > colomboDate) return false;
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Colombo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const nowMinutes = hour * 60 + minute;
+
+  const sepMatch = timeStr.match(/[,·|]/);
+  const timePart =
+    sepMatch && sepMatch.index !== undefined
+      ? timeStr.slice(sepMatch.index + 1).trim()
+      : timeStr.trim();
+  const rangeParts = timePart.split('-').map((p) => p.trim());
+  const endTarget = rangeParts.length === 2 ? rangeParts[1] : rangeParts[0];
+  const endMinutes = parseTimeMinutes(endTarget);
+
+  return endMinutes !== null && nowMinutes >= endMinutes;
+}
+
 function resolveServices(m: {
   fee: number;
   durationMin: number;
@@ -300,6 +354,25 @@ router.get('/sessions', async (req: Request, res: Response) => {
     const status = String(req.query.status || '').trim();
 
     if (isDbConnected()) {
+      const upcomingDocs = await SessionModel.find(
+        { status: 'Upcoming' },
+        { sessionId: 1, date: 1, time: 1 },
+      ).lean();
+      const pastIds = upcomingDocs
+        .filter((s) => isSessionPast(s.date, s.time))
+        .map((s) => s.sessionId);
+      if (pastIds.length > 0) {
+        await SessionModel.updateMany(
+          { sessionId: { $in: pastIds } },
+          {
+            $set: {
+              status: 'Cancelled',
+              cancellationReason: 'Expired (session time passed)',
+            },
+          },
+        );
+      }
+
       const query =
         status && status !== 'All' ? { status: status as SessionStatus } : {};
       const [docs, mentorDocs] = await Promise.all([
@@ -318,6 +391,7 @@ router.get('/sessions', async (req: Request, res: Response) => {
           studentEmail: s.studentEmail,
           meetingLink: s.meetingLink,
           exactStartTime: s.exactStartTime,
+          cancellationReason: s.cancellationReason,
           topic: s.topic,
           date: s.date,
           time: s.time,
@@ -328,6 +402,14 @@ router.get('/sessions', async (req: Request, res: Response) => {
         };
       });
       return res.json({ sessions: mapped });
+    }
+
+    for (const s of mockSessions) {
+      if (s.status === 'Upcoming' && isSessionPast(s.date, s.time)) {
+        s.status = 'Cancelled';
+        (s as typeof s & { cancellationReason?: string }).cancellationReason =
+          'Expired (session time passed)';
+      }
     }
 
     const filtered =
@@ -534,6 +616,23 @@ router.all('/book-mentor', async (req: Request, res: Response) => {
 router.all('/sessions/:sessionId/cancel', async (req: Request, res: Response) => {
   try {
     const { sessionId } = req.params;
+    const cancelledBy = String(
+      req.body?.cancelledBy ?? req.query.cancelledBy ?? '',
+    )
+      .trim()
+      .toLowerCase();
+    const rawReason = String(
+      req.body?.cancellationReason ?? req.query.cancellationReason ?? '',
+    ).trim();
+    const cancellationReason =
+      rawReason ||
+      (cancelledBy === 'mentor'
+        ? 'Cancelled by mentor'
+        : cancelledBy === 'student'
+          ? 'Cancelled by student'
+          : cancelledBy === 'expired'
+            ? 'Expired (session time passed)'
+            : 'Cancelled');
 
     if (isDbConnected()) {
       const session = await SessionModel.findOne({ sessionId });
@@ -541,6 +640,7 @@ router.all('/sessions/:sessionId/cancel', async (req: Request, res: Response) =>
         return res.status(404).json({ error: 'Session not found.' });
       }
       session.status = 'Cancelled';
+      session.cancellationReason = cancellationReason;
       await session.save();
       return res.json({
         message: 'Session cancelled.',
@@ -554,6 +654,7 @@ router.all('/sessions/:sessionId/cancel', async (req: Request, res: Response) =>
           status: session.status,
           fee: session.fee,
           discountApplied: session.discountApplied,
+          cancellationReason: session.cancellationReason,
         },
       });
     }
@@ -563,6 +664,8 @@ router.all('/sessions/:sessionId/cancel', async (req: Request, res: Response) =>
       return res.status(404).json({ error: 'Session not found.' });
     }
     session.status = 'Cancelled';
+    (session as typeof session & { cancellationReason?: string }).cancellationReason =
+      cancellationReason;
     return res.json({ message: 'Session cancelled.', session });
   } catch (error) {
     return res.status(500).json({

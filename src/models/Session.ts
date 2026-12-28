@@ -17,6 +17,7 @@ export interface ISession extends Document {
   paymentRef?: string;
   meetingLink?: string;
   exactStartTime?: string;
+  cancellationReason?: string;
   studentName?: string;
   studentEmail?: string;
 }
@@ -44,6 +45,7 @@ const SessionSchema = new Schema<ISession>(
     paymentRef: { type: String },
     meetingLink: { type: String },
     exactStartTime: { type: String },
+    cancellationReason: { type: String },
     studentName: { type: String },
     studentEmail: { type: String },
   },
