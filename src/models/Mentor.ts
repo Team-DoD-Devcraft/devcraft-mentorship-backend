@@ -11,6 +11,7 @@ export interface IMentorService {
 
 export interface IMentor extends Document {
   mentorId: string;
+  authSubject?: string;
   name: string;
   email?: string;
   role: string;
@@ -25,6 +26,7 @@ export interface IMentor extends Document {
 const MentorSchema = new Schema<IMentor>(
   {
     mentorId: { type: String, required: true, unique: true },
+    authSubject: { type: String, index: true, sparse: true },
     name: { type: String, required: true },
     email: { type: String, index: true },
     role: { type: String, required: true },
@@ -34,7 +36,7 @@ const MentorSchema = new Schema<IMentor>(
     description: { type: String, required: true },
     availabilitySlots: {
       type: [String],
-      default: ['09:00', '11:00', '14:00', '16:00', '19:00'],
+      default: [],
     },
     services: {
       type: [

@@ -20,6 +20,9 @@ export function getEnvConfig() {
     mongoUri,
     clientUrl,
     allowedOrigins,
+    authIssuer: (process.env.AUTH_ISSUER || '').trim(),
+    authAudience: (process.env.AUTH_AUDIENCE || '').trim(),
+    authJwksUrl: (process.env.AUTH_JWKS_URL || '').trim(),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     payhereConfigured: Boolean(
       process.env.PAYHERE_MERCHANT_ID?.trim() &&

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { isDbConnected } from '../config/db.js';
+import { authenticateCentralAuth, requireRole } from '../middleware/auth.js';
 import { WalletModel, CoinActivityModel } from '../models/Wallet.js';
 import {
   UserRewardModel,
@@ -22,6 +23,7 @@ import {
 } from '../data/mockData.js';
 
 const router = Router();
+router.use(authenticateCentralAuth, requireRole('student', 'mentor'));
 const QUERY_COIN_COST = 5;
 
 type MockChatSession = {
@@ -502,7 +504,7 @@ router.all('/ai-chats/:chatId/delete', async (req: Request, res: Response) => {
 // GET /api/rewards
 router.get('/rewards', async (req: Request, res: Response) => {
   try {
-    const userId = String(req.query.userId || 'default-user')
+    const userId = String(req.auth?.sub || req.query.userId || 'default-user')
       .trim()
       .toLowerCase();
     const rawXp = req.query.xp !== undefined ? Number(req.query.xp) : undefined;

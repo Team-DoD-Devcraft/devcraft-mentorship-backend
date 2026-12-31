@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { isDbConnected } from '../config/db.js';
+import { authenticateCentralAuth, requireRole } from '../middleware/auth.js';
 import { WalletModel, CoinActivityModel } from '../models/Wallet.js';
 import { SessionModel } from '../models/Session.js';
 import {
@@ -17,7 +18,11 @@ function md5Upper(value: string): string {
 }
 
 // GET or POST /api/payment/initiate
-router.all('/payment/initiate', (req: Request, res: Response) => {
+router.all(
+  '/payment/initiate',
+  authenticateCentralAuth,
+  requireRole('student', 'mentor'),
+  (req: Request, res: Response) => {
   const type = (req.body?.type ?? req.query.type) as
     | 'coin_topup'
     | 'mentor_booking'
